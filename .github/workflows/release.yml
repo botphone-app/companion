@@ -1,0 +1,54 @@
+# Builds the Companion APK UNSIGNED from a version tag and publishes it with its SHA-256 and a build attestation.
+# There is no signing key, keystore or secret in this repository or in its CI: the project signs the published APK on its own
+# machine, and anyone can check the result against this build (scripts/verify_apk.py, docs/REBUILDING.md).
+name: release
+on:
+  push:
+    tags: ["v*"]
+permissions:
+  contents: read
+jobs:
+  release:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    permissions:
+      contents: write        # create the GitHub Release
+      id-token: write        # build attestation (Sigstore, keyless)
+      attestations: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - name: The tag must match versionName
+        run: |
+          v=$(sed -n 's/.*versionName = "\(.*\)".*/\1/p' app/build.gradle.kts)
+          [ "v$v" = "$GITHUB_REF_NAME" ] || { echo "tag $GITHUB_REF_NAME does not match versionName $v"; exit 1; }
+          echo "VERSION=$v" >> "$GITHUB_ENV"
+      - name: Unit tests
+        run: ./gradlew --no-daemon testDebugUnitTest
+      - name: Build the unsigned release APK
+        run: |
+          ./gradlew --no-daemon assembleRelease
+          mkdir dist
+          cp app/build/outputs/apk/release/app-release-unsigned.apk "dist/bot-phone-companion-$VERSION-unsigned.apk"
+      - name: Rebuild from scratch and require the same bytes
+        run: |
+          ./gradlew --no-daemon clean assembleRelease
+          cmp app/build/outputs/apk/release/app-release-unsigned.apk "dist/bot-phone-companion-$VERSION-unsigned.apk"
+      - name: Checksums
+        run: |
+          (cd dist && sha256sum "bot-phone-companion-$VERSION-unsigned.apk" > SHA256SUMS && cat SHA256SUMS)
+          cp signing-cert.sha256 dist/signing-cert.sha256
+      - uses: actions/attest-build-provenance@e8998f949152b193b063cb0ec769d69d929409be # v2
+        with:
+          subject-path: dist/bot-phone-companion-${{ env.VERSION }}-unsigned.apk
+      - name: Publish the GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" dist/* --title "Companion $VERSION" --verify-tag \
+            --notes "The *-unsigned.apk is the CI build (SHA-256 in SHA256SUMS, attested). The project-signed APK is added to this release by the maintainers; check it against the unsigned build with scripts/verify_apk.py. See docs/REBUILDING.md."

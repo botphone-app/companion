@@ -1,0 +1,13 @@
+Bot Phone Companion
+Copyright 2026 The Bot Phone team
+
+This product includes software developed by the Bot Phone team (https://botphone.app).
+
+Licensed under the Apache License, Version 2.0. See the LICENSE file.
+
+The Bot Phone name and logo are not covered by this licence.
+
+Third-party software used at build and run time keeps its own licence:
+- OkHttp (Apache-2.0), https://square.github.io/okhttp/
+- Okio (Apache-2.0), https://square.github.io/okio/
+- Kotlin standard library (Apache-2.0), https://kotlinlang.org/

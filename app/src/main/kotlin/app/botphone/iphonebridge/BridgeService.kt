@@ -12,6 +12,7 @@ import android.os.IBinder
 class BridgeService : Service() {
     private var hid: HidBridge? = null
     private var server: ControlServer? = null
+    private var link: ControlLink? = null
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -44,9 +45,37 @@ class BridgeService : Service() {
         hid = bridge
         server = srv
         Runtime.bridge = bridge
+        startLink(settings, bridge, controller)
+    }
+
+    /** "Drive my iPhone" linked to Bot Phone: the control plane relays taps, swipes and typing here, and they leave as Bluetooth HID. */
+    private fun startLink(settings: Settings, bridge: HidBridge, controller: Controller) {
+        val cred = settings.linkCredential ?: return
+        val url = Pairing.wsUrl(settings.linkServer)
+        val l = ControlLink(url, cred, LinkSession(BridgeOps(controller, connected = { bridge.host != null })),
+            hello = {
+                val s = controller.calibration.screen
+                LinkSession.helloBridge(android.os.Build.VERSION.RELEASE, s.width, s.height, bridge.host != null)
+            },
+            onState = { Runtime.linkState = it },
+            onRevoked = { settings.linkCredential = null; stopLink(); Runtime.linkState = "Unlinked by the owner" })
+        bridge.onHostChanged = { l.resendHello() }
+        l.start()
+        link = l
+        Runtime.stopLink = { stopLink() }
+    }
+
+    /** Ends the running link at once (the person unlinked), so no relayed input arrives after Unlink without stopping the bridge. */
+    @Synchronized
+    private fun stopLink() {
+        hid?.onHostChanged = null
+        link?.stop(); link = null
+        Runtime.stopLink = null
+        Runtime.linkState = "Not linked"
     }
 
     private fun shutdown() {
+        stopLink()
         server?.stop(); server = null
         hid?.stop(); hid = null
         Runtime.running = false
@@ -79,6 +108,8 @@ class BridgeService : Service() {
     /** Process-wide state the activity reads. */
     object Runtime {
         @Volatile var status = "Stopped"
+        @Volatile var linkState = "Not linked"
+        @Volatile var stopLink: (() -> Unit)? = null
         @Volatile var running = false
         @Volatile var bridge: HidBridge? = null
     }

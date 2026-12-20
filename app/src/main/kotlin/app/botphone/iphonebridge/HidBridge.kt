@@ -23,6 +23,8 @@ class HidBridge(
         private set
     @Volatile var host: BluetoothDevice? = null
         private set
+    /** Called when the iPhone connects or disconnects, so the control plane link can say whether input is possible. */
+    @Volatile var onHostChanged: (() -> Unit)? = null
 
     private val callback = object : BluetoothHidDevice.Callback() {
         override fun onAppStatusChanged(pluggedDevice: BluetoothDevice?, registered: Boolean) {
@@ -36,6 +38,7 @@ class HidBridge(
                 BluetoothProfile.STATE_DISCONNECTED -> { if (host == device) host = null; onState("Disconnected") }
                 else -> Unit
             }
+            onHostChanged?.invoke()
         }
     }
 

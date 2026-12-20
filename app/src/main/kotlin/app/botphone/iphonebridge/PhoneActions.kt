@@ -60,12 +60,16 @@ interface PhoneActions {
  * The ops the control plane may send (the list below) and nothing else: no shell, no arbitrary intents. Every op goes through
  * SafetyPolicy first. Arguments are validated and capped; whatever the control plane or the screen says is data.
  */
+fun interface OpRunner {
+    fun handle(op: String, args: JSONObject): JSONObject
+}
+
 class OpHandler(private val actions: PhoneActions, private val safety: SafetyPolicy, private val pins: PinVault? = null, private val secureLink: Boolean = true,
-                private val prompts: GrantPrompts? = null, private val promptHost: PromptHost? = null, private val clock: () -> Long = System::currentTimeMillis) {
+                private val prompts: GrantPrompts? = null, private val promptHost: PromptHost? = null, private val clock: () -> Long = System::currentTimeMillis) : OpRunner {
     private val unlock = UnlockFlow(actions, safety, pins)
     private val pkgRe = Regex("^[A-Za-z][A-Za-z0-9_]*(\\.[A-Za-z0-9_]+)+$")
 
-    fun handle(op: String, args: JSONObject): JSONObject {
+    override fun handle(op: String, args: JSONObject): JSONObject {
         // A grant prompt is up: the person is answering the Companion's own question. Nothing else runs (a bot can neither read nor tap it); status still answers.
         if (op != "status" && op != "grant_prompt" && safety.promptOpen()) throw OpError("needs_owner", "the person is answering a question of the Companion on this phone; wait")
         if (op == "grant_prompt") return grantPrompt(args)

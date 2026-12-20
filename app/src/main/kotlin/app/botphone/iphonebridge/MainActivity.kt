@@ -23,6 +23,8 @@ class MainActivity : Activity() {
     private lateinit var settings: Settings
     private lateinit var statusView: TextView
     private lateinit var infoView: TextView
+    private lateinit var linkView: TextView
+    private var linkNote = ""
     private lateinit var devices: LinearLayout
     private val ui = Handler(Looper.getMainLooper())
     private val refresh = object : Runnable {
@@ -41,6 +43,28 @@ class MainActivity : Activity() {
         infoView = text("")
         root.addView(statusView)
         root.addView(infoView)
+
+        linkView = text("")
+        root.addView(linkView)
+        val code = EditText(this).apply { hint = "Bot Phone pairing code (from botphone.app)"; inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS }
+        root.addView(code)
+        root.addView(button("Link to Bot Phone (Drive my iPhone)") {
+            val c = code.text.toString().trim()
+            if (c.isNotEmpty()) Thread {
+                val msg = try {
+                    settings.linkCredential = Pairing.pair(settings.linkServer, c, "iPhone bridge", "iphone_bridge").credential
+                    "Linked. Stop and Start the bridge to connect."
+                } catch (e: Exception) { e.message ?: "Could not link." }
+                runOnUiThread { linkNote = msg; render() }
+            }.start()
+        })
+        root.addView(button("Unlink from Bot Phone") {
+            val cred = settings.linkCredential
+            settings.linkCredential = null
+            BridgeService.Runtime.stopLink?.invoke()
+            if (cred != null) Thread { Pairing.unlink(settings.linkServer, cred) }.start()
+            linkNote = "Unlinked."; render()
+        })
 
         root.addView(button("1. Grant Bluetooth permission") { requestPerms() })
         root.addView(button("2. Start bridge") {
@@ -97,6 +121,7 @@ class MainActivity : Activity() {
     private fun render() {
         val rt = BridgeService.Runtime
         statusView.text = "Status: ${rt.status}\nBridge running: ${rt.running}\nHost connected: ${rt.bridge?.host != null}"
+        linkView.text = "Bot Phone link: " + (if (settings.linkCredential == null) "not linked" else rt.linkState) + (if (linkNote.isEmpty()) "" else "\n$linkNote")
         infoView.text = "API: http://${lanAddresses().ifEmpty { "<phone ip>" }}:${settings.port}/v1/status\nToken: ${settings.token}\n" +
             "(or: adb forward tcp:${settings.port} tcp:${settings.port})"
         devices.removeAllViews()

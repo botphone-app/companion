@@ -11,8 +11,8 @@ android {
         applicationId = "app.botphone.iphonebridge"
         minSdk = 28
         targetSdk = 34
-        versionCode = 27
-        versionName = "0.3.20"
+        versionCode = 28
+        versionName = "0.3.21"
         // The address the app talks to until the person types another one. Build against your own server with -PserverUrl=https://bots.example.org
         buildConfigField("String", "DEFAULT_SERVER_URL", "\"" + (project.findProperty("serverUrl") as String? ?: "https://botphone.app") + "\"")
     }

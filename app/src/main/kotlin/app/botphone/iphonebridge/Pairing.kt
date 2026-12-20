@@ -15,9 +15,9 @@ object Pairing {
         return (if (b.startsWith("https://")) "wss://" + b.removePrefix("https://") else "ws://" + b.removePrefix("http://")) + "/device"
     }
 
-    fun pairBody(code: String, label: String, identity: IdentityKey? = null) =
+    fun pairBody(code: String, label: String, identity: IdentityKey? = null, mode: String = "use_this_phone") =
         JSONObject().put("code", code.trim()).put("label", label.trim().ifEmpty { "My phone" }.take(40))
-            .put("platform", "android").put("mode", "use_this_phone").also { j ->
+            .put("platform", "android").put("mode", mode).also { j ->
                 if (identity != null) j.put("device_key", identity.publicKeyB64()).put("key_proof", identity.sign(DeviceIdentity.pairMessage(code)))
             }.toString()
 
@@ -27,11 +27,11 @@ object Pairing {
     }
 
     /** Throws IllegalStateException with a short message on a refusal. Call from a background thread. */
-    fun pair(server: String, code: String, label: String): Credentials {
+    fun pair(server: String, code: String, label: String, mode: String = "use_this_phone"): Credentials {
         val c = URL(apiBase(server) + "/api/v1/devices/pair").openConnection() as HttpURLConnection
         c.requestMethod = "POST"; c.connectTimeout = 10_000; c.readTimeout = 15_000; c.doOutput = true
         c.setRequestProperty("Content-Type", "application/json")
-        c.outputStream.use { it.write(pairBody(code, label, DeviceIdentity.get()).toByteArray()) }
+        c.outputStream.use { it.write(pairBody(code, label, DeviceIdentity.get(), mode).toByteArray()) }
         val ok = c.responseCode == 200
         val body = (if (ok) c.inputStream else c.errorStream)?.bufferedReader()?.readText().orEmpty()
         if (!ok) throw IllegalStateException(if (c.responseCode == 403) "That code is wrong, used or expired." else "Pairing failed (${c.responseCode}).")

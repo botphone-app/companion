@@ -115,6 +115,17 @@ class ByopTest {
         assertTrue(xml.contains("resource-id=\"com.x:id/t\""))
     }
 
+    @Test fun sensitiveScreensKeepEveryGuard() {
+        // isAccessibilityTool lets the service see accessibilityDataSensitive nodes; what may be read or typed is unchanged
+        fake.screen = Screen("com.mybank.app")
+        assertEquals("never_tap_app", send("ui").getJSONObject("error").getString("code"))
+        fake.screen = Screen("com.android.settings")
+        assertEquals("never_tap_app", send("ui").getJSONObject("error").getString("code"))
+        fake.screen = Screen("com.example.mail", passwordFocused = true)
+        assertEquals("password_field", send("type", """{"text":"x"}""").getJSONObject("error").getString("code"))
+        assertFalse(UiXml.build(UiNode("android.widget.EditText", text = "hunter2", password = true)).contains("hunter2"))
+    }
+
     @Test fun passwordTextIsNeverInTheTree() {
         val xml = UiXml.build(UiNode("android.widget.EditText", text = "hunter2", password = true))
         assertFalse(xml.contains("hunter2"))

@@ -19,6 +19,14 @@ class Settings(context: Context) {
         get() = prefs.getString("token", null) ?: ByteArray(16).also { SecureRandom().nextBytes(it) }
             .joinToString("") { "%02x".format(it) }.also { prefs.edit().putString("token", it).apply() }
 
+    /** "Drive my iPhone" link to Bot Phone (a Companion in iphone_bridge mode). Private app storage only. */
+    var linkServer: String
+        get() = prefs.getString("link_server", BuildConfig.DEFAULT_SERVER_URL) ?: BuildConfig.DEFAULT_SERVER_URL
+        set(v) = prefs.edit().putString("link_server", v).apply()
+    var linkCredential: String?
+        get() = prefs.getString("link_credential", null)
+        set(v) = prefs.edit().apply { if (v == null) remove("link_credential") else putString("link_credential", v) }.apply()
+
     fun regenerateToken() { prefs.edit().remove("token").apply() }
 
     var calibration: Calibration

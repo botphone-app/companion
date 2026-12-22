@@ -6,7 +6,7 @@ import java.net.URL
 
 data class Credentials(val deviceId: String, val credential: String, val phoneName: String)
 
-/** Pairing and unpairing over plain HTTPS to the control plane (the same credential then opens the websocket). */
+/** Linking (browser sign-in) and unlinking over plain HTTPS to the control plane (the credential then opens the websocket). */
 object Pairing {
     fun apiBase(server: String) = server.trim().trimEnd('/').let { if (it.contains("://")) it else "https://$it" }
 
@@ -15,27 +15,9 @@ object Pairing {
         return (if (b.startsWith("https://")) "wss://" + b.removePrefix("https://") else "ws://" + b.removePrefix("http://")) + "/device"
     }
 
-    fun pairBody(code: String, label: String, identity: IdentityKey? = null, mode: String = "use_this_phone") =
-        JSONObject().put("code", code.trim()).put("label", label.trim().ifEmpty { "My phone" }.take(40))
-            .put("platform", "android").put("mode", mode).also { j ->
-                if (identity != null) j.put("device_key", identity.publicKeyB64()).put("key_proof", identity.sign(DeviceIdentity.pairMessage(code)))
-            }.toString()
-
     fun parseCredentials(json: String): Credentials {
         val j = JSONObject(json)
         return Credentials(j.getString("device_id"), j.getString("credential"), j.getString("phone_name"))
-    }
-
-    /** Throws IllegalStateException with a short message on a refusal. Call from a background thread. */
-    fun pair(server: String, code: String, label: String, mode: String = "use_this_phone"): Credentials {
-        val c = URL(apiBase(server) + "/api/v1/devices/pair").openConnection() as HttpURLConnection
-        c.requestMethod = "POST"; c.connectTimeout = 10_000; c.readTimeout = 15_000; c.doOutput = true
-        c.setRequestProperty("Content-Type", "application/json")
-        c.outputStream.use { it.write(pairBody(code, label, DeviceIdentity.get(), mode).toByteArray()) }
-        val ok = c.responseCode == 200
-        val body = (if (ok) c.inputStream else c.errorStream)?.bufferedReader()?.readText().orEmpty()
-        if (!ok) throw IllegalStateException(if (c.responseCode == 403) "That code is wrong, used or expired." else "Pairing failed (${c.responseCode}).")
-        return parseCredentials(body)
     }
 
     private fun post(url: String, body: String): Pair<Int, String> {
@@ -48,8 +30,8 @@ object Pairing {
     }
 
     /** Browser sign-in, step 1: ask for a link request; returns its id. Throws IllegalStateException with a short message. */
-    fun startLink(server: String, challenge: String, label: String): Pair<String, String> {
-        val (code, body) = post(apiBase(server) + "/api/v1/devices/link-requests", LinkSignIn.startBody(challenge, label, DeviceIdentity.get()))
+    fun startLink(server: String, challenge: String, label: String, mode: String = LinkSignIn.MODE_USE_THIS_PHONE): Pair<String, String> {
+        val (code, body) = post(apiBase(server) + "/api/v1/devices/link-requests", LinkSignIn.startBody(challenge, label, DeviceIdentity.get(), mode))
         if (code == 429) throw IllegalStateException("Too many tries. Wait a minute and tap Sign in again.")
         if (code != 200) throw IllegalStateException("Could not start sign-in ($code).")
         return LinkSignIn.parseRequestId(body) to LinkSignIn.parseMatchCode(body)

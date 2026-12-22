@@ -14,10 +14,8 @@ import android.os.Handler
 import android.os.Looper
 import android.os.PowerManager
 import android.provider.Settings as AndroidSettings
-import android.text.InputType
 import android.view.View
 import android.widget.Button
-import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
@@ -25,8 +23,8 @@ import android.widget.Toast
 
 /**
  * "Use this phone". One tap on "Sign in / Link this phone" opens botphone.app (browser sign-in, no code to type); the app then walks
- * straight into each missing setup step and comes back by itself. The checklist is only a summary and repair view. The code entry
- * is a hidden fallback under "Use a code instead".
+ * straight into each missing setup step and comes back by itself. The checklist is only a summary and repair view. Browser sign-in
+ * with the 3-digit match code is the only way to link; the typed pairing code is gone (Dec 21 2026).
  */
 class UseThisPhoneActivity : Activity() {
     private lateinit var st: ByopSettings
@@ -35,11 +33,13 @@ class UseThisPhoneActivity : Activity() {
     private val tick = object : Runnable { override fun run() { advance(); ui.postDelayed(this, 1000) } }
     private var launchedFor: SetupStep? = null
     private var showChecklist = false
-    private var showCode = false
-    private var claiming = false
+    private val claim = ClaimGate()
     private var notifAsked = false
     private var lastPoll = 0L
     private var linkMessage = ""
+    private var updateMsg = ""
+    private var updateUrl: String? = null
+    private var updateBusy = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -56,6 +56,10 @@ class UseThisPhoneActivity : Activity() {
         val d = i?.data ?: return
         val id = LinkSignIn.requestFromLink(d.scheme, d.host, d.getQueryParameter("request")) ?: return
         if (id == st.pendingRequest) { lastPoll = 0; poll() }
+        else if (id == Settings(this).pendingRequest) {  // the "Drive my iPhone" sign-in shares this return link
+            startActivity(Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP).setData(d))
+            finish()
+        }
     }
 
     override fun onResume() {
@@ -82,7 +86,7 @@ class UseThisPhoneActivity : Activity() {
             running = ByopService.Runtime.running,
             restricted = !a11y && restrictedSettings(),
             a11yTried = st.a11yTried,
-            vivoFamily = SetupChecklist.vivoFamily(Build.MANUFACTURER, Build.BRAND),
+            vivoFamily = DebugBrand.vivoFamily(this, SetupChecklist.vivoFamily(Build.MANUFACTURER, Build.BRAND)),
         )
     }
 
@@ -106,7 +110,7 @@ class UseThisPhoneActivity : Activity() {
         if (line != lastLogged) { lastLogged = line; CrashReport.note(line) }
         if (s.linked && SetupChecklist.ready(s)) st.guided = false
         val step = SetupChecklist.next(s)
-        if (s.linked && st.guided && step != null && step != launchedFor && !claiming) {
+        if (s.linked && st.guided && step != null && step != launchedFor && !claim.busy) {
             launchedFor = step
             launch(step, s)
         }
@@ -137,7 +141,7 @@ class UseThisPhoneActivity : Activity() {
 
     /** Straight to this service's own page; on Android before 12 or when the page does not exist, the accessibility list. */
     private fun openAccessibility(s: SetupSnapshot) {
-        if (SetupChecklist.a11yHelp(s) == SetupChecklist.A11yHelp.ALLOW_RESTRICTED) { openAppInfo(); return }
+        if (SetupChecklist.a11yOpensAppInfo(s)) { openAppInfo(); return }
         st.a11yTried = true
         val svc = SetupIntents.serviceComponent(packageName)
         val details = Intent(SetupIntents.A11Y_DETAILS).putExtra(Intent.EXTRA_COMPONENT_NAME, ComponentName(packageName, "$packageName.CompanionAccessibilityService").flattenToString())
@@ -191,19 +195,20 @@ class UseThisPhoneActivity : Activity() {
     private fun pollIfPending() {
         val id = st.pendingRequest ?: return
         if (System.currentTimeMillis() - st.pendingSince > LinkSignIn.TTL_MS) { st.clearPending(); linkMessage = LinkSignIn.message(LinkSignIn.Claim.Expired); return }
-        if (claiming || System.currentTimeMillis() - lastPoll < 2000) return
+        if (claim.busy || System.currentTimeMillis() - lastPoll < 2000) return
         poll(id)
     }
 
     private fun poll(id0: String? = null) {
         val id = id0 ?: st.pendingRequest ?: return
         val verifier = st.pendingVerifier ?: return
-        claiming = true; lastPoll = System.currentTimeMillis()
+        if (!claim.tryStart()) return
+        lastPoll = System.currentTimeMillis()
         val server = st.server
         Thread {
             val r = try { Pairing.claimLink(server, id, verifier) } catch (e: Exception) { LinkSignIn.Claim.Pending }
             ui.post {
-                claiming = false
+                claim.finish()
                 when (r) {
                     is LinkSignIn.Claim.Linked -> {
                         st.credential = r.credentials.credential; st.phoneName = r.credentials.phoneName
@@ -214,18 +219,6 @@ class UseThisPhoneActivity : Activity() {
                 }
                 advance()
             }
-        }.start()
-    }
-
-    private fun pairWithCode(server: String, code: String, label: String) {
-        st.server = server
-        Thread {
-            val msg = try {
-                val cr = Pairing.pair(st.server, code, label)
-                st.credential = cr.credential; st.phoneName = cr.phoneName; st.guided = true; launchedFor = null
-                ""
-            } catch (e: Exception) { e.message ?: "Pairing failed" }
-            ui.post { if (msg.isNotEmpty()) Toast.makeText(this, msg, Toast.LENGTH_LONG).show(); advance() }
         }.start()
     }
 
@@ -247,24 +240,42 @@ class UseThisPhoneActivity : Activity() {
             st.guided && !showChecklist -> renderStep(s)
             else -> renderChecklist(s)
         }
+        DebugBrand.controls(this, content) { advance() }
+        if (!s.linked && st.pendingRequest != null || st.guided && !showChecklist && !SetupChecklist.ready(s)) return
+        addVersionBlock()
+    }
+
+    /** The version and "Check for updates": on the sign-in, ready and checklist screens (not mid-step, where it would crowd the guide). */
+    private fun addVersionBlock() {
+        content.addView(text(UpdateCheck.versionLine(), 13f))
+        content.addView(button(if (updateBusy) "Checking\u2026" else "Check for updates") { checkForUpdates() }.apply { isEnabled = !updateBusy })
+        if (updateMsg.isNotEmpty()) content.addView(text(updateMsg, 13f))
+        updateUrl?.let { url -> content.addView(button("Download the update") { if (!tryStart(Intent(Intent.ACTION_VIEW, Uri.parse(url)))) { updateMsg = "No browser found. Open $url on this phone."; advance() } }) }
+    }
+
+    private fun checkForUpdates() {
+        if (updateBusy) return
+        updateBusy = true; updateMsg = ""; updateUrl = null
+        val server = st.server
+        Thread {
+            val r = UpdateCheck.check(server)
+            ui.post {
+                updateBusy = false; updateMsg = UpdateCheck.message(r)
+                updateUrl = (r as? UpdateCheck.Result.Newer)?.url
+                updateUrl?.let { u -> if (!tryStart(Intent(Intent.ACTION_VIEW, Uri.parse(u)))) updateMsg += " No browser found. Open $u on this phone." }
+                advance()
+            }
+        }.start()
     }
 
     private fun renderSignIn() {
         content.addView(text("Use this phone", 22f, true))
         content.addView(text("Let the bots you allow in Bot Phone see this screen and tap, swipe and type. They never get your passwords: banking, " +
-            "password-manager and settings apps are off limits, and a locked screen stops everything. You can Pause or Stop at any time from the notification."))
+            "password-manager and settings apps are off limits, and a locked screen stops everything. You can Stop connection at any time from the notification."))
         if (linkMessage.isNotEmpty()) content.addView(text(linkMessage).apply { setTextColor(0xFFB00020.toInt()) })
         content.addView(button("Sign in / Link this phone") { beginSignIn() })
         content.addView(text("This opens botphone.app. Sign in there if you are not signed in, check the phone's name and tap Approve. " +
             "You come straight back here.", 13f))
-        content.addView(link(if (showCode) "Hide the code entry" else "Use a code instead") { showCode = !showCode; advance() })
-        if (showCode) {
-            val server = EditText(this).apply { setText(st.server); hint = "Bot Phone address"; inputType = InputType.TYPE_TEXT_VARIATION_URI }
-            val code = EditText(this).apply { hint = "Pairing code from the Bot Phone app"; inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS }
-            val label = EditText(this).apply { setText(Build.MODEL); hint = "Name for this phone" }
-            content.addView(server); content.addView(code); content.addView(label)
-            content.addView(button("Pair with this code") { pairWithCode(server.text.toString(), code.text.toString(), label.text.toString()) })
-        }
     }
 
     private fun renderWaiting() {
@@ -294,7 +305,7 @@ class UseThisPhoneActivity : Activity() {
     }
 
     private fun stepWords(step: SetupStep, s: SetupSnapshot) = when (step) {
-        SetupStep.NOTIFICATIONS -> "The notification is how you see that a bot is using this phone and how you Pause or Stop it. Allow it in the prompt Android shows."
+        SetupStep.NOTIFICATIONS -> "The notification is how you see that a bot is using this phone and how you Stop connection. Allow it in the prompt Android shows."
         SetupStep.ACCESSIBILITY -> SetupChecklist.a11yNote(s) + "\n\nAndroid does not let any app switch this on for you; the button opens the right page."
         SetupStep.BATTERY -> "So Android does not put the link to sleep while a bot works. Allow it in the prompt. " +
             if (s.vivoFamily) "On vivo/iQOO also allow auto-start and background activity below (best effort: the screen differs between versions). " + SetupChecklist.VIVO_POPUP_NOTE else ""
@@ -304,19 +315,18 @@ class UseThisPhoneActivity : Activity() {
 
     private fun stepButton(step: SetupStep, s: SetupSnapshot) = when (step) {
         SetupStep.NOTIFICATIONS -> if (notifAsked) "Open notification settings" else "Allow notifications"
-        SetupStep.ACCESSIBILITY -> if (SetupChecklist.a11yHelp(s) == SetupChecklist.A11yHelp.ALLOW_RESTRICTED) "Allow restricted settings (App info)" else "Open the accessibility page"
+        SetupStep.ACCESSIBILITY -> SetupChecklist.a11yButton(s)
         SetupStep.BATTERY -> "Allow background activity"
-        SetupStep.START -> "Start"
+        SetupStep.START -> "Start connection"
         SetupStep.LINK -> ""
     }
 
     private fun renderReady() {
         content.addView(text("Ready", 24f, true))
         val rt = ByopService.Runtime
-        content.addView(text("${st.phoneName ?: "This phone"} is linked and running.\nLink: ${rt.state}${if (rt.paused) " (paused)" else ""}\n" +
-            "Bots can use it only if you shared it with them by name in Bot Phone. Pause or Stop any time from the notification."))
-        content.addView(button(if (rt.paused) "Resume" else "Pause") { startService(Intent(this, ByopService::class.java).setAction(ByopService.ACTION_PAUSE)) })
-        content.addView(button("Stop") { startService(Intent(this, ByopService::class.java).setAction(ByopService.ACTION_STOP)) })
+        content.addView(text("${st.phoneName ?: "This phone"} is linked and running.\nLink: ${rt.state}\n" +
+            "Bots can use it only if you shared it with them by name in Bot Phone. Stop the connection any time from the notification."))
+        content.addView(button("Stop connection") { startService(Intent(this, ByopService::class.java).setAction(ByopService.ACTION_STOP)) })
         content.addView(text("Saved logins (optional): to let a bot sign in to an app with a login you saved on botphone.app, choose Bot Phone Companion as the phone's autofill service.", 13f))
         content.addView(link("Choose the autofill service") { chooseAutofill() })
         content.addView(link("Setup checklist") { showChecklist = true; advance() })
@@ -347,7 +357,7 @@ class UseThisPhoneActivity : Activity() {
             }
         }
         if (s.linked) {
-            content.addView(text("Link: ${ByopService.Runtime.state}${if (ByopService.Runtime.paused) " (paused)" else ""}\nPhone: ${st.phoneName ?: "-"}", 13f))
+            content.addView(text("Link: ${ByopService.Runtime.state}\nPhone: ${st.phoneName ?: "-"}", 13f))
             content.addView(link(if (SetupChecklist.ready(s)) "Back" else "Walk me through it") { showChecklist = false; st.guided = !SetupChecklist.ready(s); launchedFor = null; advance() })
             content.addView(link("Unlink this phone") { unlink() })
         }

@@ -15,18 +15,11 @@
         android:layout_marginTop="4dp"
         android:orientation="horizontal">
         <Button
-            android:id="@+id/byop_pause"
-            android:layout_width="0dp"
-            android:layout_height="36dp"
-            android:layout_weight="1"
-            android:textSize="13sp" />
-        <Button
             android:id="@+id/byop_stop"
             android:layout_width="0dp"
             android:layout_height="36dp"
-            android:layout_marginStart="8dp"
             android:layout_weight="1"
-            android:text="Stop"
+            android:text="Stop connection"
             android:textSize="13sp" />
     </LinearLayout>
 </LinearLayout>

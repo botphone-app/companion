@@ -34,7 +34,7 @@ class AutoStartReceiver : BroadcastReceiver() {
             context.startForegroundService(Intent(context, ByopService::class.java).setAction(ByopService.ACTION_AUTOSTART))
             CrashReport.note("autostart on $action")
         } catch (e: Throwable) {
-            ByopService.Runtime.state = "Could not restart after ${if (action == AutoStart.REPLACED) "the update" else "boot"}: open the app and tap Start" +
+            ByopService.Runtime.state = "Could not restart after ${if (action == AutoStart.REPLACED) "the update" else "boot"}: open the app and tap Start connection" +
                 " (vivo/iQOO: allow auto-start for Bot Phone Companion)"
             CrashReport.error("autostart on $action", e)
         }

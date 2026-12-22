@@ -235,11 +235,9 @@ class UnlockTest {
         assertFalse(pins.hasPin); assertTrue(fake.typedPins.isEmpty())
     }
 
-    @Test fun pausedAndTheHiddenNotificationStopItAndNothingIsTyped() {
+    @Test fun theHiddenNotificationStopsItAndNothingIsTyped() {
         pins.enable(PIN); woken()
-        safety.paused = true
-        assertEquals("paused_by_owner", send("unlock").getJSONObject("error").getString("code"))
-        safety.paused = false; safety.indicatorShown = { false }
+        safety.indicatorShown = { false }
         assertEquals("notification_hidden", send("unlock").getJSONObject("error").getString("code"))
         assertTrue(fake.typedPins.isEmpty())
     }
@@ -294,8 +292,7 @@ class UnlockTest {
         assertNull(pins.beginAttempt())
     }
 
-    @Test fun wipeWorksWhilePausedAndWithNothingStored() {
-        safety.paused = true
+    @Test fun wipeWorksWithNothingStored() {
         assertTrue(result(send("unlock_wipe")).getBoolean("wiped"))
     }
 
@@ -519,10 +516,8 @@ class TryCapOverrideTest {
         assertEquals(6, on.getInt("tries_cap")); assertEquals(5400L, on.getLong("expires_in_s")); assertEquals(6, on.getInt("tries_left"))
         assertFalse(on.toString().contains(PIN)); assertEquals(setOf("enabled", "tries_cap", "tries_left", "expires_in_s"), on.keys().asSequence().toSet())
         for (bad in listOf(-1, 1441, 100000)) assertEquals("bad_request", try { h.handle("unlock_cap", JSONObject().put("minutes", bad)); "" } catch (e: OpError) { e.code })
-        safety.paused = true
-        assertEquals("paused_by_owner", try { h.handle("unlock_cap", JSONObject().put("minutes", 60)); "" } catch (e: OpError) { e.code })
-        assertEquals("ending is allowed while paused", 3, h.handle("unlock_cap", JSONObject().put("minutes", 0)).getInt("tries_cap"))
-        pins.wipe(); safety.paused = false
+        assertEquals("ending works", 3, h.handle("unlock_cap", JSONObject().put("minutes", 0)).getInt("tries_cap"))
+        pins.wipe()
         assertEquals("not_enabled", try { h.handle("unlock_cap", JSONObject().put("minutes", 60)); "" } catch (e: OpError) { e.code })
     }
 

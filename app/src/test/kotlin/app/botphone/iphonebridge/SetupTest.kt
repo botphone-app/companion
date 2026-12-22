@@ -11,6 +11,12 @@ import java.security.SecureRandom
 class SetupTest {
     private val none = SetupSnapshot(linked = false, notifications = false, accessibility = false, batteryUnrestricted = false, running = false)
 
+    @Test fun theStartStepIsCalledStartConnection() {
+        assertEquals("Start connection", SetupStep.START.title)
+        val s = none.copy(linked = true, notifications = true, accessibility = true, batteryUnrestricted = true)
+        assertEquals("Next: Start connection", SetupChecklist.summary(s))
+    }
+
     @Test fun stepsComeInOrderAndOnlyTheFirstMissingOneIsNext() {
         assertEquals(SetupStep.LINK, SetupChecklist.next(none))
         var s = none.copy(linked = true)
@@ -38,6 +44,21 @@ class SetupTest {
         assertEquals(SetupChecklist.A11yHelp.CONFIRM_AND_WAIT, SetupChecklist.a11yHelp(s.copy(restricted = false, a11yTried = true)))
         assertEquals(SetupChecklist.A11yHelp.NONE, SetupChecklist.a11yHelp(s.copy(accessibility = true, restricted = true, a11yTried = true)))
         assertTrue(SetupChecklist.a11yNote(s.copy(restricted = true, a11yTried = true)).contains("Allow restricted settings"))
+    }
+
+    @Test fun vivoNeverGetsTheRestrictedHintAndOtherPhonesKeepIt() {
+        val r = none.copy(linked = true, notifications = true, restricted = true, a11yTried = true)
+        val stock = SetupChecklist.a11yNote(r)
+        assertTrue(stock.contains("Allow restricted settings") && stock.contains("near the bottom"))
+        assertEquals("Allow restricted settings (App info)", SetupChecklist.a11yButton(r)); assertTrue(SetupChecklist.a11yOpensAppInfo(r))
+        val v = r.copy(vivoFamily = true)
+        val note = SetupChecklist.a11yNote(v)
+        assertTrue(note.startsWith("Turn on the Bot Phone Companion switch."))
+        for (gone in listOf("Lift restriction", "\u89E3\u9664\u9650\u5236", "App info", "\u5E94\u7528\u4FE1\u606F", "restricted", "\u22EE", "Allow restricted settings")) assertFalse(gone, note.contains(gone))
+        assertEquals(SetupChecklist.A11yHelp.CONFIRM_AND_WAIT, SetupChecklist.a11yHelp(v))
+        assertEquals("Open the accessibility page", SetupChecklist.a11yButton(v)); assertFalse(SetupChecklist.a11yOpensAppInfo(v))
+        assertEquals("Open the accessibility page", SetupChecklist.a11yButton(v.copy(restricted = false)))
+        assertFalse(SetupChecklist.a11yOpensAppInfo(v.copy(accessibility = true)))
     }
 
     @Test fun vivoNoteOnlyOnVivoFamily() {

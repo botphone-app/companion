@@ -144,12 +144,14 @@ class CompanionAccessibilityService : AccessibilityService(), PhoneActions {
         val i = packageManager.getLaunchIntentForPackage(pkg) ?: throw OpError("device_error", "$pkg is not installed or has no launcher")
         i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         startActivity(i)
-        val came = FrontApp.waitFor(pkg, 2000, 250, { screen().packageName }, { Thread.sleep(it) })
+        val came = FrontApp.waitFor(pkg, 2000L, 250L, { screen().packageName }, { Thread.sleep(it) })
         if (!came) FrontApp.needsOwner(pkg, screen().packageName)?.let { throw OpError("needs_owner", it) }
         if (!came) throw OpError("launch_blocked", "$pkg did not come to the front within 2 seconds (${screen().packageName.ifEmpty { "nothing known" }} is in front). " +
             "On vivo/iQOO allow \"Display pop-up windows while running in the background\" for Bot Phone Companion; otherwise the app may still be starting: read the screen.")
         return i.component?.shortClassName ?: ""
     }
+
+    override fun ownLabels(): Set<String> = setOf(packageName, applicationInfo.loadLabel(packageManager).toString(), "Bot Phone", "Companion")
 
     private fun captureBitmap(): Bitmap {
         if (Build.VERSION.SDK_INT < 30) throw OpError("unsupported", "screenshots need Android 11 or later in this version")
@@ -232,7 +234,8 @@ class CompanionAccessibilityService : AccessibilityService(), PhoneActions {
         val kids = (0 until n.childCount).mapNotNull { i -> n.getChild(i)?.let { toUi(it, depth + 1, budget, counts) } ?: run { counts[2]++; null } }
         return UiNode(n.className?.toString().orEmpty(), n.viewIdResourceName.orEmpty(), n.text?.toString().orEmpty(),
             n.contentDescription?.toString().orEmpty(), n.packageName?.toString().orEmpty(), n.isClickable, n.isChecked,
-            n.isSelected, n.isPassword, r.left, r.top, r.right, r.bottom, kids)
+            n.isSelected, n.isPassword, r.left, r.top, r.right, r.bottom, kids,
+            checkable = n.isCheckable, editable = n.isEditable, progress = n.rangeInfo != null || n.actionList.contains(AccessibilityNodeInfo.AccessibilityAction.ACTION_SET_PROGRESS))
     }
 
     override fun notifications(): List<JSONObject> = NotificationCatcher.recent()
@@ -720,6 +723,7 @@ object ServiceActions : PhoneActions {
     override fun key(key: String) = svc().key(key)
     override fun type(text: String) = svc().type(text)
     override fun launch(pkg: String) = svc().launch(pkg)
+    override fun ownLabels() = svc().ownLabels()
     override fun screenshotPngBase64() = svc().screenshotPngBase64()
     override fun screenshotScaled(maxPx: Int, format: String, quality: Int) = svc().screenshotScaled(maxPx, format, quality)
     override fun uiTree() = svc().uiTree()

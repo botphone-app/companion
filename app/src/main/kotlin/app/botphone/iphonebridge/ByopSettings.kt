@@ -14,9 +14,8 @@ class ByopSettings(context: Context) {
     var phoneName: String?
         get() = p.getString("phone_name", null)
         set(v) = p.edit().apply { if (v == null) remove("phone_name") else putString("phone_name", v) }.apply()
-    var paused: Boolean
-        get() = p.getBoolean("paused", false)
-        set(v) = p.edit().putBoolean("paused", v).apply()
+    /** Pause was removed in 0.3.22. A phone saved as paused by an older build comes back unpaused: nothing reads the key and the service deletes it. */
+    fun dropLegacyPause() { if (p.contains("paused")) p.edit().remove("paused").apply() }
     /**
      * The person has not started the link (or pressed Stop or Unlink since): boot and update must not bring it back. True until a
      * Start, so an update from a build that never wrote this key (0.3.2 and older) never restarts a link the person had stopped.
@@ -49,5 +48,5 @@ class ByopSettings(context: Context) {
         set(v) = p.edit().putBoolean("a11y_tried", v).apply()
     fun clearPending() { p.edit().remove("pending_request").remove("pending_match").remove("pending_verifier").remove("pending_since").apply() }
     val paired get() = credential != null
-    fun clear() { p.edit().remove("credential").remove("phone_name").putBoolean("paused", false).remove("stopped").putBoolean("guided", false).putBoolean("a11y_tried", false).apply(); clearPending() }
+    fun clear() { p.edit().remove("credential").remove("phone_name").remove("paused").remove("stopped").putBoolean("guided", false).putBoolean("a11y_tried", false).apply(); clearPending() }
 }

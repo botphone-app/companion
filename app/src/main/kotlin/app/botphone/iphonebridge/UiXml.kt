@@ -5,6 +5,8 @@ data class UiNode(
     val cls: String = "", val resourceId: String = "", val text: String = "", val desc: String = "", val pkg: String = "",
     val clickable: Boolean = false, val checked: Boolean = false, val selected: Boolean = false, val password: Boolean = false,
     val left: Int = 0, val top: Int = 0, val right: Int = 0, val bottom: Int = 0, val children: List<UiNode> = emptyList(),
+    /** What the read-only Settings guard needs (SettingsReadOnly.kt): the node can be checked, typed into or dragged (a slider). */
+    val checkable: Boolean = false, val editable: Boolean = false, val progress: Boolean = false,
 )
 
 /** Builds the uiautomator dump format the control plane already parses (botphone.adb parse_ui_dump). */
@@ -29,6 +31,9 @@ object UiXml {
                 .append("\" selected=\"").append(n.selected).append("\" password=\"").append(n.password)
                 .append("\" bounds=\"[").append(n.left).append(',').append(n.top).append("][").append(n.right).append(',')
                 .append(n.bottom).append("]\"")
+            if (n.checkable) sb.append(" checkable=\"true\"")
+            if (n.editable) sb.append(" editable=\"true\"")
+            if (n.progress) sb.append(" progress=\"true\"")
             if (n.children.isEmpty()) sb.append(" />") else {
                 sb.append(">")
                 n.children.forEachIndexed { i, c -> walk(c, i) }

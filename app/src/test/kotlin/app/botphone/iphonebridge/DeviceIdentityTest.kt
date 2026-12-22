@@ -38,13 +38,6 @@ class DeviceIdentityTest {
     @Test fun withoutAKeyNothingIdentifyingIsSent() {
         assertFalse(JSONObject(LinkSignIn.startBody("c".repeat(43), "x")).has("device_key"))
         assertFalse(JSONObject(LinkSignIn.claimBody("v".repeat(50), "lr_abc", null)).has("key_proof"))
-        assertFalse(JSONObject(Pairing.pairBody("ABCD2345", "x")).has("device_key"))
-    }
-
-    @Test fun thePairingProofIsOverTheCodeTheControlPlaneNormalises() {
-        val k = JvmKey()
-        val j = JSONObject(Pairing.pairBody(" abcd-2345 ", "Pixel", k))
-        assertTrue(verifies(j.getString("device_key"), j.getString("key_proof"), "botphone-pair-v1:ABCD2345".toByteArray()))
     }
 
     @Test fun theUnlinkConfirmationSaysWhatItDoesAndTheLinkIsFarFromTheUnlockLink() {

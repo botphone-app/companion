@@ -159,7 +159,7 @@ object PadReadiness {
 
 /**
  * The `unlock` op (the person's opt-in exception to "bots never type PINs"). Only runs when: the person enabled it in this app, a `wake`
- * op from the authenticated control plane came in the last [WAKE_WINDOW_MS] (one unlock per wake), the phone is paused-free and the
+ * op from the authenticated control plane came in the last [WAKE_WINDOW_MS] (one unlock per wake), the
  * indicator is shown, and the person has tries left. It answers {unlocked, reason} (plus count-only `keypad` diagnostics for no_keypad, keypad_not_ready and wrong_pin); the PIN is never part of a result, an error
  * or a log line. Bot screen reads are held while it runs.
  */
@@ -226,7 +226,7 @@ class UnlockFlow(
 
     /**
      * The temporary try-cap raise (see [PinVault.raiseCap]). [minutes] null reads the state; 0 ends a raise; 1 to 1440 starts one (only while a PIN is stored and on).
-     * Answers {enabled, tries_cap, tries_left, expires_in_s} and never anything of the PIN. Ending is always allowed, also while paused.
+     * Answers {enabled, tries_cap, tries_left, expires_in_s} and never anything of the PIN. Ending is always allowed.
      */
     fun cap(minutes: Int?): JSONObject {
         val p = pins ?: return JSONObject().put("enabled", false).put("tries_cap", PinVault.MAX_ATTEMPTS).put("tries_left", 0).put("expires_in_s", 0)
@@ -240,7 +240,7 @@ class UnlockFlow(
         return JSONObject().put("enabled", p.enabled).put("tries_cap", p.maxAttempts()).put("tries_left", p.attemptsLeft).put("expires_in_s", p.capRemainingS())
     }
 
-    /** Removes the PIN and turns the feature off. Allowed even while paused: wiping is always the safe direction. */
+    /** Removes the PIN and turns the feature off. Wiping is always the safe direction. */
     fun wipe(): JSONObject { pins?.wipe(); return JSONObject().put("wiped", true) }
 
     private fun result(ok: Boolean, reason: String) = JSONObject().put("unlocked", ok).put("reason", reason)

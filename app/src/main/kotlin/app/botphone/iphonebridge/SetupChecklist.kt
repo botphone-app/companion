@@ -19,7 +19,7 @@ enum class SetupStep(val title: String) {
     NOTIFICATIONS("Allow notifications"),
     ACCESSIBILITY("Turn on the accessibility service"),
     BATTERY("Keep it running in the background"),
-    START("Start"),
+    START("Start connection"),
 }
 
 object SetupChecklist {
@@ -43,21 +43,29 @@ object SetupChecklist {
 
     /**
      * What to tell the person about the accessibility step. Restricted settings only after they tried once and it is still off
-     * (the app-info menu entry does not exist before that); otherwise the vivo/OriginOS wait note.
+     * (the app-info menu entry does not exist before that); never on vivo/iQOO, which has no such menu or row (reported on a vivo, Dec 2026)
+     * and shows its own prompt when the switch is tapped; there the step only says to turn the switch on.
      */
     fun a11yHelp(s: SetupSnapshot): A11yHelp = when {
         s.accessibility -> A11yHelp.NONE
-        s.restricted && s.a11yTried -> A11yHelp.ALLOW_RESTRICTED
+        s.restricted && s.a11yTried && !s.vivoFamily -> A11yHelp.ALLOW_RESTRICTED
         else -> A11yHelp.CONFIRM_AND_WAIT
     }
 
     fun a11yNote(s: SetupSnapshot, h: A11yHelp = a11yHelp(s)): String = when (h) {
         A11yHelp.ALLOW_RESTRICTED ->
-            "Android blocks this switch for apps installed outside the Play Store. Tap the button, then in App info tap the three dots at the top right and choose \"Allow restricted settings\". Then come back here."
-        A11yHelp.CONFIRM_AND_WAIT -> "Switch Bot Phone Companion on and confirm the prompt." +
+            "Android blocks this switch for apps installed outside the Play Store. Tap the button, then in App info look for \"Allow restricted settings\": it is in the \u22EE menu at the top right, or a row near the bottom of App info on some phones. Then come back here."
+        A11yHelp.CONFIRM_AND_WAIT -> (if (s.vivoFamily) "Turn on the Bot Phone Companion switch." else "Switch Bot Phone Companion on and confirm the prompt.") +
             if (s.vivoFamily) " On vivo/OriginOS, wait a few seconds on that page before going back: leaving too early switches it off again." else ""
         A11yHelp.NONE -> ""
     }
+
+    /** The step button: the accessibility page, or App info once the restricted-settings hint applies (never on vivo). */
+    fun a11yButton(s: SetupSnapshot): String =
+        if (a11yHelp(s) == A11yHelp.ALLOW_RESTRICTED) "Allow restricted settings (App info)" else "Open the accessibility page"
+
+    /** True when the step button should open App info rather than the accessibility page. */
+    fun a11yOpensAppInfo(s: SetupSnapshot): Boolean = a11yHelp(s) == A11yHelp.ALLOW_RESTRICTED
 
     /** vivo blocks apps from starting other apps from the background unless this is on; the phone cannot read the switch, so it is a note, not a step. */
     const val VIVO_POPUP_NOTE = "Also allow \"Display pop-up windows while running in the background\" (后台弹出界面) for Bot Phone Companion, or vivo silently stops the app a bot opens (app_open then answers launch_blocked)."

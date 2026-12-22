@@ -50,16 +50,13 @@ class ByopTest {
         assertEquals(listOf("tap 40 20 1"), fake.log)
     }
 
-    @Test fun statusIsAlwaysAllowedEvenWhenPausedOrLocked() {
-        safety.paused = true; fake.screen = Screen("com.example.mail", locked = true)
+    @Test fun statusIsAlwaysAllowedEvenWhenLocked() {
+        fake.screen = Screen("com.example.mail", locked = true)
         val r = send("status")
-        assertTrue(r.getBoolean("ok")); assertTrue(r.getJSONObject("result").getBoolean("paused"))
+        assertTrue(r.getBoolean("ok")); assertFalse("pause is gone in 0.3.22", r.getJSONObject("result").has("paused"))
     }
 
-    @Test fun pausedLockedAndNeverTapAreRefusedWithCodes() {
-        safety.paused = true
-        assertEquals("paused_by_owner", send("tap", """{"x":1,"y":1}""").getJSONObject("error").getString("code"))
-        safety.paused = false
+    @Test fun lockedAndNeverTapAreRefusedWithCodes() {
         fake.screen = Screen("com.example.mail", locked = true)
         assertEquals("locked", send("screenshot").getJSONObject("error").getString("code"))
         fake.screen = Screen("com.mybank.app")
@@ -84,8 +81,6 @@ class ByopTest {
         fake.screen = Screen("com.android.settings")
         assertTrue(send("key", """{"key":"home"}""").getBoolean("ok"))
         assertEquals("never_tap_app", send("key", """{"key":"back"}""").getJSONObject("error").getString("code"))
-        safety.paused = true
-        assertEquals("paused_by_owner", send("key", """{"key":"home"}""").getJSONObject("error").getString("code"))
     }
 
     @Test fun passwordFieldRefusesTypingOnly() {
@@ -172,10 +167,8 @@ class ByopTest {
         assertFalse(w.getBoolean("screen_on")); assertTrue(w.getBoolean("locked"))
     }
 
-    @Test fun wakeIsStillStoppedByPauseAndByTheHiddenNotification() {
-        safety.paused = true
-        assertEquals("paused_by_owner", send("wake").getJSONObject("error").getString("code"))
-        safety.paused = false; safety.indicatorShown = { false }
+    @Test fun wakeIsStillStoppedByTheHiddenNotification() {
+        safety.indicatorShown = { false }
         assertEquals("notification_hidden", send("wake").getJSONObject("error").getString("code"))
         assertTrue(fake.log.isEmpty())
     }
@@ -203,12 +196,12 @@ class ByopTest {
         assertEquals("use_this_phone", h.getString("mode")); assertEquals(2400, h.getJSONObject("screen").getInt("h"))
     }
 
-    @Test fun pairingUrlsAndBody() {
+    @Test fun linkUrlsAndCredentials() {
         assertEquals("wss://botphone.app/device", Pairing.wsUrl("https://botphone.app/"))
         assertEquals("ws://203.0.113.5:9090/device", Pairing.wsUrl("http://203.0.113.5:9090"))
         assertEquals("https://botphone.app", Pairing.apiBase("botphone.app"))
-        val b = JSONObject(Pairing.pairBody(" ABCD2345 ", ""))
-        assertEquals("ABCD2345", b.getString("code")); assertEquals("My phone", b.getString("label")); assertEquals("use_this_phone", b.getString("mode"))
+        val b = JSONObject(LinkSignIn.startBody("c".repeat(43), ""))
+        assertEquals("My phone", b.getString("label")); assertEquals("use_this_phone", b.getString("mode")); assertEquals("android", b.getString("platform"))
         val c = Pairing.parseCredentials("""{"device_id":"dev_1","credential":"bpd_x","phone_name":"bot-phone-a-1"}""")
         assertEquals("bpd_x", c.credential)
     }

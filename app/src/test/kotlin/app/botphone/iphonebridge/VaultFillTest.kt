@@ -139,10 +139,7 @@ class VaultFillTest {
         assertNull(fake.asked); assertFalse(raw.contains(PASS))
     }
 
-    @Test fun pausedLockedAndNeverTouchAppsAreRefusedBeforeAnythingIsArmed() {
-        safety.paused = true
-        assertEquals("paused_by_owner", code(send("vault_fill", args())))
-        safety.paused = false
+    @Test fun lockedAndNeverTouchAppsAreRefusedBeforeAnythingIsArmed() {
         fake.screen = Screen(PKG, locked = true)
         assertEquals("locked", code(send("vault_fill", args())))
         fake.screen = Screen("com.mybank.app")

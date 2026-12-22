@@ -21,12 +21,9 @@ class LockTest {
         assertEquals(setOf("locked"), r.getJSONObject("result").keys().asSequence().toSet())
     }
 
-    @Test fun lockWorksFromALockedOrNeverTouchScreenButNotWhilePausedOrWithoutTheIndicator() {
+    @Test fun lockWorksFromALockedOrNeverTouchScreenButButNotWithoutTheIndicator() {
         fake.screen = Screen("com.android.settings", locked = true)
         assertTrue(send("lock").getBoolean("ok"))
-        safety.paused = true
-        assertEquals("paused_by_owner", send("lock").getJSONObject("error").getString("code"))
-        safety.paused = false
         safety.indicatorShown = { false }
         assertEquals("notification_hidden", send("lock").getJSONObject("error").getString("code"))
         assertEquals(1, fake.log.count { it == "lock" })

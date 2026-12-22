@@ -3,6 +3,7 @@ package app.botphone.iphonebridge
 import org.json.JSONObject
 import java.security.MessageDigest
 import java.security.SecureRandom
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.Base64
 
 /**
@@ -13,6 +14,8 @@ import java.util.Base64
 object LinkSignIn {
     const val RETURN_SCHEME = "botphone-companion"
     const val RETURN_HOST = "linked"
+    const val MODE_USE_THIS_PHONE = "use_this_phone"
+    const val MODE_IPHONE_BRIDGE = "iphone_bridge"
 
     fun newVerifier(rnd: SecureRandom = SecureRandom()): String {
         val b = ByteArray(48); rnd.nextBytes(b)
@@ -22,9 +25,9 @@ object LinkSignIn {
     fun challenge(verifier: String): String =
         Base64.getUrlEncoder().withoutPadding().encodeToString(MessageDigest.getInstance("SHA-256").digest(verifier.toByteArray()))
 
-    fun startBody(challenge: String, label: String, identity: IdentityKey? = null) =
+    fun startBody(challenge: String, label: String, identity: IdentityKey? = null, mode: String = MODE_USE_THIS_PHONE) =
         JSONObject().put("challenge", challenge).put("label", label.trim().ifEmpty { "My phone" }.take(40))
-            .put("platform", "android").put("mode", "use_this_phone")
+            .put("platform", "android").put("mode", mode)
             .also { if (identity != null) it.put("device_key", identity.publicKeyB64()) }.toString()
 
     /** The claim carries the verifier and, with an identity key, a signature over the request id: the same phone linked again is recognised by it. */
@@ -72,4 +75,16 @@ object LinkSignIn {
     }
 
     const val TTL_MS = 10 * 60 * 1000L
+}
+
+/**
+ * One claim call at a time. The claim works once: a second call that runs while the first is in flight (the 2 s poll and the
+ * return link arriving together) can be answered "used" after the first already linked the phone. A caller that does not get the
+ * gate skips; the in-flight claim's answer, or the next poll, covers it.
+ */
+class ClaimGate {
+    private val inFlight = AtomicBoolean(false)
+    val busy: Boolean get() = inFlight.get()
+    fun tryStart(): Boolean = inFlight.compareAndSet(false, true)
+    fun finish() = inFlight.set(false)
 }

@@ -11,7 +11,6 @@ data class Screen(val packageName: String, val activity: String = "", val locked
  * only this runs where the foreground app is known for sure. Pure Kotlin so it is unit tested on the JVM.
  */
 class SafetyPolicy(private val extraNever: () -> Set<String> = { emptySet() }) {
-    @Volatile var paused = false
 
     /** True while an `unlock` is typing the PIN: no bot may read the screen (or the keypad taps) meanwhile. */
     @Volatile var readsHeld = false
@@ -22,10 +21,9 @@ class SafetyPolicy(private val extraNever: () -> Set<String> = { emptySet() }) {
     /** False when Android is hiding the "Bot Phone is controlling this phone" notification: then no op may run. */
     @Volatile var indicatorShown: () -> Boolean = { true }
 
-    /** `wake` only turns the screen on, so a locked screen or a never-touch app in front does not stop it; the owner's pause and the hidden indicator still do. */
+    /** `wake` only turns the screen on, so a locked screen or a never-touch app in front does not stop it; the hidden indicator still does. */
     fun checkWake() {
         if (promptOpen()) throw OpError("needs_owner", "the person is answering a question of the Companion on this phone; wait")
-        if (paused) throw OpError("paused_by_owner", "the owner paused Bot Phone on this phone")
         if (!indicatorShown()) throw OpError("notification_hidden", "the 'Bot Phone is controlling this phone' notification cannot be shown (notifications are off for the Companion); the owner has to allow them")
     }
 
@@ -37,14 +35,17 @@ class SafetyPolicy(private val extraNever: () -> Set<String> = { emptySet() }) {
     }
 
     /** `leaving` is the Home key: always allowed out of a never-touch app (it only leaves it). Throws OpError when the op must not run now. `status` is always allowed so the control plane can see why. */
-    fun check(op: String, screen: Screen, leaving: Boolean = false) {
+    fun check(op: String, screen: Screen, leaving: Boolean = false, settingsReadOnly: Boolean = false) {
         if (op == "status") return
         if (promptOpen()) throw OpError("needs_owner", "the person is answering a question of the Companion on this phone; wait")
-        if (paused) throw OpError("paused_by_owner", "the owner paused Bot Phone on this phone")
         if (!indicatorShown()) throw OpError("notification_hidden", "the 'Bot Phone is controlling this phone' notification cannot be shown (notifications are off for the Companion); the owner has to allow them")
         if (readsHeld && op in READS) throw OpError("unlock_in_progress", "the phone is being unlocked: screen reads wait until it is done")
         if (screen.locked) throw OpError("locked", "the screen is locked: the owner has to unlock it")
-        if (!leaving && neverTap(screen.packageName)) throw OpError("never_tap_app", "${screen.packageName} is on the never-touch list (banking, passwords, system settings)")
+        if (!leaving && neverTap(screen.packageName)) {
+            // The one opening: Settings while the owner has switched on read-only Settings (SettingsReadOnly judges every op in it).
+            if (!(settingsReadOnly && SettingsReadOnly.isSettings(screen.packageName)))
+                throw OpError("never_tap_app", "${screen.packageName} is on the never-touch list (banking, passwords, system settings)")
+        }
         if (op == "type" && screen.passwordFocused) throw OpError("password_field", "a password field is focused: bots never type passwords")
     }
 

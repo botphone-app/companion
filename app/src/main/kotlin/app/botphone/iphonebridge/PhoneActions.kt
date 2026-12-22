@@ -29,6 +29,8 @@ interface PhoneActions {
     fun key(key: String)               // back | home | recents
     fun type(text: String)
     fun launch(pkg: String): String    // returns the activity it opened
+    /** Names of this app (label and package): read-only Settings never opens a page that carries one. */
+    fun ownLabels(): Set<String> = emptySet()
     fun screenshotPngBase64(): String
     /** The screen already scaled to [maxPx] on its long side and encoded (JPEG or WebP): the phone does the resize, so the control plane passes it through. */
     fun screenshotScaled(maxPx: Int, format: String, quality: Int): ScaledShot = throw OpError("unsupported", "this phone cannot scale its screenshots")
@@ -75,14 +77,14 @@ class OpHandler(private val actions: PhoneActions, private val safety: SafetyPol
         if (op == "grant_prompt") return grantPrompt(args)
         if (op == "wake") {
             // The one op that must work on a locked or dark screen (that is what it is for), so it skips the screen checks;
-            // paused and the hidden-notification rule still stop it. It reads no screen and touches no app.
+            // the hidden-notification rule still stops it. It reads no screen and touches no app.
             safety.checkWake()
             val w = actions.wake()
             unlock.noteWake()
             return JSONObject().put("screen_on", w.screenOn).put("locked", w.locked)
         }
         if (op == "lock") {
-            // Like wake it works from any screen (it only locks); paused and the hidden indicator still stop it. A lock ends the
+            // Like wake it works from any screen (it only locks); the hidden indicator still stops it. A lock ends the
             // wake window, so an unlock needs a fresh wake.
             safety.checkWake()
             val done = actions.lockScreen()
@@ -97,10 +99,13 @@ class OpHandler(private val actions: PhoneActions, private val safety: SafetyPol
             return unlock.cap(m)
         }
         val screen = actions.screen()
-        safety.check(op, screen, leaving = op == "key" && args.optString("key") == "home")
+        // Read-only Settings: the control plane adds settings_ro only while the owner has switched it on for this phone. Without it Settings stays never-touch.
+        val ro = args.optBoolean("settings_ro", false) && SettingsReadOnly.isSettings(screen.packageName)
+        safety.check(op, screen, leaving = op == "key" && args.optString("key") == "home", settingsReadOnly = ro)
+        if (ro) SettingsReadOnly.gate(op, args, actions, actions.ownLabels())
         return when (op) {
             "status" -> JSONObject().put("package", screen.packageName).put("activity", screen.activity).put("locked", screen.locked).put("front_source", screen.source)
-                .put("paused", safety.paused).put("indicator_shown", safety.indicatorShown()).put("width", actions.screenSize().first).put("height", actions.screenSize().second)
+                .put("indicator_shown", safety.indicatorShown()).put("width", actions.screenSize().first).put("height", actions.screenSize().second)
             "screenshot" -> if (args.has("max_px")) {
                 val mp = args.optInt("max_px", 0)
                 if (mp !in ShotSize.MIN_PX..ShotSize.MAX_PX) throw OpError("bad_request", "max_px is ${ShotSize.MIN_PX}-${ShotSize.MAX_PX}")
@@ -130,7 +135,8 @@ class OpHandler(private val actions: PhoneActions, private val safety: SafetyPol
             "launch" -> {
                 val p = args.optString("package")
                 if (!pkgRe.matches(p)) throw OpError("bad_request", "package must be an Android package name")
-                if (safety.neverTap(p)) throw OpError("never_tap_app", "$p is on the never-touch list")
+                val roSettings = args.optBoolean("settings_ro", false) && SettingsReadOnly.isSettings(p)
+                if (safety.neverTap(p) && !roSettings) throw OpError("never_tap_app", "$p is on the never-touch list")
                 JSONObject().put("activity", actions.launch(p))
             }
             "app_cert" -> {

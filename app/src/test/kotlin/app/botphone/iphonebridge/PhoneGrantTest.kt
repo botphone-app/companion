@@ -90,8 +90,7 @@ class PhoneGrantTest {
         fake.screen = Screen("com.example.mail", locked = true); assertEquals("locked", code(ask()))
         fake.screen = Screen("com.example.mail", keyguard = true); assertEquals("locked", code(ask()))
         fake.screen = Screen("com.example.mail"); host.on = false; assertEquals("locked", code(ask()))
-        host.on = true; safety.paused = true; assertEquals("paused_by_owner", code(ask()))
-        safety.paused = false; safety.indicatorShown = { false }; assertEquals("notification_hidden", code(ask()))
+        host.on = true; safety.indicatorShown = { false }; assertEquals("notification_hidden", code(ask()))
         safety.indicatorShown = { true }
         assertTrue(host.shown.isEmpty()); assertFalse(prompts.isOpen())
     }

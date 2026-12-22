@@ -2,6 +2,7 @@ package app.botphone.iphonebridge
 
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
@@ -105,9 +106,22 @@ class BridgeOpsTest {
         assertEquals("""["hid_status"]""", off.getJSONArray("caps").toString())
     }
 
-    @Test fun pairBodyCarriesTheMode() {
-        assertEquals("iphone_bridge", JSONObject(Pairing.pairBody("ABCD2345", "Bridge", null, "iphone_bridge")).getString("mode"))
-        assertEquals("use_this_phone", JSONObject(Pairing.pairBody("ABCD2345", "Phone")).getString("mode"))
+    @Test fun theLinkRequestCarriesTheMode() {
+        val bridge = JSONObject(LinkSignIn.startBody("c".repeat(43), "Bridge", null, LinkSignIn.MODE_IPHONE_BRIDGE))
+        assertEquals("iphone_bridge", bridge.getString("mode")); assertEquals("android", bridge.getString("platform"))
+        assertEquals("use_this_phone", JSONObject(LinkSignIn.startBody("c".repeat(43), "Phone")).getString("mode"))
+    }
+
+    @Test fun bothModesLinkOnlyByBrowserSignInWithTheMatchCode() {
+        val dir = "src/main/kotlin/app/botphone/iphonebridge/"
+        val bridge = java.io.File(dir + "MainActivity.kt").readText()
+        val phone = java.io.File(dir + "UseThisPhoneActivity.kt").readText()
+        assertTrue(bridge.contains("Pairing.startLink(") && bridge.contains("LinkSignIn.MODE_IPHONE_BRIDGE") && bridge.contains("settings.pendingMatch"))
+        assertTrue(phone.contains("Pairing.startLink(") && phone.contains("st.pendingMatch"))
+        for (f in java.io.File(dir).listFiles()!!.filter { it.name.endsWith(".kt") }) {
+            val t = f.readText()
+            assertFalse(f.name, t.contains("devices/pair\"") || t.contains("Use a code instead") || t.contains("Pairing.pair(") || t.contains("pairBody") || t.contains("pairMessage"))
+        }
     }
 
     @Test fun anOpPastItsDeadlineIsDroppedAndSendsNothing() {
@@ -146,5 +160,31 @@ class BridgeOpsTest {
         t.join(5000)
         assertEquals("expired", result)
         assertTrue(r.sent.isEmpty())
+    }
+
+    @Test fun onlyOneClaimRunsAtATime() {
+        val g = ClaimGate()
+        assertFalse(g.busy)
+        assertTrue(g.tryStart()); assertTrue(g.busy)
+        assertFalse(g.tryStart())   // a return link arriving mid-claim is skipped, not run a second time
+        g.finish(); assertFalse(g.busy)
+        assertTrue(g.tryStart())
+    }
+
+    @Test fun manyCallersAtOnceGetTheGateExactlyOnce() {
+        val g = ClaimGate(); val won = java.util.concurrent.atomic.AtomicInteger()
+        val go = java.util.concurrent.CountDownLatch(1)
+        val ts = (1..16).map { Thread { go.await(); if (g.tryStart()) won.incrementAndGet() }.also { it.start() } }
+        go.countDown(); ts.forEach { it.join() }
+        assertEquals(1, won.get())
+    }
+
+    @Test fun bothScreensTakeTheGateBeforeTheyCallTheServerAndReleaseItWhenTheAnswerIsIn() {
+        val dir = "src/main/kotlin/app/botphone/iphonebridge/"
+        for (f in listOf("MainActivity.kt", "UseThisPhoneActivity.kt")) {
+            val poll = java.io.File(dir + f).readText().substringAfter("private fun poll(").substringBefore("private fun ")
+            assertTrue(f, poll.indexOf("claim.tryStart()") in 0 until poll.indexOf("Pairing.claimLink("))
+            assertTrue(f, poll.contains("claim.finish()") && poll.indexOf("claim.finish()") > poll.indexOf("Pairing.claimLink("))
+        }
     }
 }

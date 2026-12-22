@@ -26,9 +26,6 @@ object DeviceIdentity {
 
     fun linkMessage(requestId: String) = "botphone-link-v1:$requestId".toByteArray()
 
-    /** The pairing code as the control plane reads it: trimmed, upper case, without dashes or spaces. */
-    fun pairMessage(code: String) = ("botphone-pair-v1:" + code.trim().uppercase().replace("-", "").replace(" ", "")).toByteArray()
-
     fun get(): IdentityKey? = try { KeystoreIdentity() } catch (e: Exception) { null }
 }
 

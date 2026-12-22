@@ -14,7 +14,7 @@ class ModeActivity : Activity() {
         val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(32, 64, 32, 32) }
         root.addView(TextView(this).apply { text = "Bot Phone Companion"; textSize = 22f; setPadding(0, 0, 0, 24) })
         root.addView(TextView(this).apply {
-            text = "Use this phone: let your Bot Phone bots use this Android phone, with a visible indicator, Pause and Stop.\n\n" +
+            text = "Use this phone: let your Bot Phone bots use this Android phone, with a visible indicator and a Stop connection button.\n\n" +
                 "Drive my iPhone: this phone acts as a Bluetooth keyboard and mouse for an iPhone (prototype)."
             textSize = 15f; setPadding(0, 0, 0, 24)
         })

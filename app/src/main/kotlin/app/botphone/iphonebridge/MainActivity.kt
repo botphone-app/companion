@@ -3,8 +3,10 @@ package app.botphone.iphonebridge
 import android.Manifest
 import android.app.Activity
 import android.bluetooth.BluetoothAdapter
+import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
@@ -25,10 +27,14 @@ class MainActivity : Activity() {
     private lateinit var infoView: TextView
     private lateinit var linkView: TextView
     private var linkNote = ""
+    private lateinit var linkActions: LinearLayout
+    private var linkActionsFor: String? = null
+    private val claim = ClaimGate()
+    private var lastPoll = 0L
     private lateinit var devices: LinearLayout
     private val ui = Handler(Looper.getMainLooper())
     private val refresh = object : Runnable {
-        override fun run() { render(); ui.postDelayed(this, 1000) }
+        override fun run() { pollIfPending(); render(); ui.postDelayed(this, 1000) }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -46,23 +52,15 @@ class MainActivity : Activity() {
 
         linkView = text("")
         root.addView(linkView)
-        val code = EditText(this).apply { hint = "Bot Phone pairing code (from botphone.app)"; inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS }
-        root.addView(code)
-        root.addView(button("Link to Bot Phone (Drive my iPhone)") {
-            val c = code.text.toString().trim()
-            if (c.isNotEmpty()) Thread {
-                val msg = try {
-                    settings.linkCredential = Pairing.pair(settings.linkServer, c, "iPhone bridge", "iphone_bridge").credential
-                    "Linked. Stop and Start the bridge to connect."
-                } catch (e: Exception) { e.message ?: "Could not link." }
-                runOnUiThread { linkNote = msg; render() }
-            }.start()
-        })
+        root.addView(button("Link to Bot Phone (Drive my iPhone)") { beginSignIn() })
+        linkActions = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        root.addView(linkActions)
         root.addView(button("Unlink from Bot Phone") {
             val cred = settings.linkCredential
             settings.linkCredential = null
             BridgeService.Runtime.stopLink?.invoke()
             if (cred != null) Thread { Pairing.unlink(settings.linkServer, cred) }.start()
+            settings.clearPending()
             linkNote = "Unlinked."; render()
         })
 
@@ -101,6 +99,67 @@ class MainActivity : Activity() {
     }
 
     override fun onResume() { super.onResume(); ui.post(refresh) }
+
+    /** The return link from botphone.app (forwarded by UseThisPhoneActivity) only says which request to collect. */
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        val d = intent.data ?: return
+        val id = LinkSignIn.requestFromLink(d.scheme, d.host, d.getQueryParameter("request")) ?: return
+        if (id == settings.pendingRequest) { lastPoll = 0; poll() }
+    }
+
+    // ---- browser sign-in with the 3-digit match code (the only way to link; the same link-requests flow as "Use this phone") ----
+    private fun beginSignIn() {
+        linkNote = ""
+        val verifier = LinkSignIn.newVerifier()
+        val server = settings.linkServer
+        Thread {
+            try {
+                val (id, match) = Pairing.startLink(server, LinkSignIn.challenge(verifier), "iPhone bridge", LinkSignIn.MODE_IPHONE_BRIDGE)
+                settings.pendingVerifier = verifier; settings.pendingRequest = id; settings.pendingMatch = match; settings.pendingSince = System.currentTimeMillis()
+                runOnUiThread { openApprovePage(); render() }
+            } catch (e: Exception) { runOnUiThread { linkNote = e.message ?: "Could not start sign-in."; render() } }
+        }.start()
+    }
+
+    private fun openApprovePage() {
+        val id = settings.pendingRequest ?: return
+        val url = LinkSignIn.approveUrl(settings.linkServer, id)
+        try { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) }
+        catch (e: ActivityNotFoundException) { linkNote = "No browser found. Open $url on any device where you are signed in." }
+    }
+
+    private fun pollIfPending() {
+        val id = settings.pendingRequest ?: return
+        if (System.currentTimeMillis() - settings.pendingSince > LinkSignIn.TTL_MS) {
+            settings.clearPending(); linkNote = LinkSignIn.message(LinkSignIn.Claim.Expired); return
+        }
+        if (claim.busy || System.currentTimeMillis() - lastPoll < 2000) return
+        poll(id)
+    }
+
+    private fun poll(id0: String? = null) {
+        val id = id0 ?: settings.pendingRequest ?: return
+        val verifier = settings.pendingVerifier ?: return
+        if (!claim.tryStart()) return
+        lastPoll = System.currentTimeMillis()
+        val server = settings.linkServer
+        Thread {
+            val r = try { Pairing.claimLink(server, id, verifier) } catch (e: Exception) { LinkSignIn.Claim.Pending }
+            runOnUiThread {
+                claim.finish()
+                when (r) {
+                    is LinkSignIn.Claim.Linked -> {
+                        settings.linkCredential = r.credentials.credential; settings.clearPending()
+                        linkNote = "Linked. Stop and Start the bridge to connect."
+                    }
+                    is LinkSignIn.Claim.Pending -> {}
+                    else -> { settings.clearPending(); linkNote = LinkSignIn.message(r) }
+                }
+                render()
+            }
+        }.start()
+    }
     override fun onPause() { ui.removeCallbacks(refresh); super.onPause() }
 
     private fun hasPerms() = Build.VERSION.SDK_INT < 31 ||
@@ -121,7 +180,17 @@ class MainActivity : Activity() {
     private fun render() {
         val rt = BridgeService.Runtime
         statusView.text = "Status: ${rt.status}\nBridge running: ${rt.running}\nHost connected: ${rt.bridge?.host != null}"
-        linkView.text = "Bot Phone link: " + (if (settings.linkCredential == null) "not linked" else rt.linkState) + (if (linkNote.isEmpty()) "" else "\n$linkNote")
+        val pending = settings.pendingRequest
+        linkView.text = "Bot Phone link: " + (if (settings.linkCredential == null) "not linked" else rt.linkState) + (if (linkNote.isEmpty()) "" else "\n$linkNote") +
+            (if (pending == null) "" else "\nWaiting for your approval on botphone.app. Tap this code there: ${settings.pendingMatch.ifEmpty { "(none shown)" }}")
+        if (linkActionsFor != pending) {
+            linkActionsFor = pending
+            linkActions.removeAllViews()
+            if (pending != null) {
+                linkActions.addView(Button(this).apply { text = "Open botphone.app again"; setOnClickListener { openApprovePage(); render() } })
+                linkActions.addView(Button(this).apply { text = "Cancel sign-in"; setOnClickListener { settings.clearPending(); linkNote = ""; render() } })
+            }
+        }
         infoView.text = "API: http://${lanAddresses().ifEmpty { "<phone ip>" }}:${settings.port}/v1/status\nToken: ${settings.token}\n" +
             "(or: adb forward tcp:${settings.port} tcp:${settings.port})"
         devices.removeAllViews()
